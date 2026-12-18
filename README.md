@@ -1,5 +1,7 @@
 # SwiftUI Document: deadlock on a coordinated write with unsaved changes
 
+Apple Feedback: **FB26036264**
+
 A document app that uses the SwiftUI `Document` protocol stops (spinning cursor) when another process makes a coordinated write to the document file while the document has unsaved changes.
 
 This project is the macOS **Document App** template from Xcode 27, with no changes. The only addition is `Tools/coordinated-write.swift`, which writes to the file in the same way as another app.
