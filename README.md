@@ -50,6 +50,80 @@ The stack sample shows this sequence on the main thread:
 
 The same deadlock occurs with a package document that uses `FileWrapperDocumentReader` and `FileWrapperDocumentWriter`.
 
+## Second trigger: Duplicate on a document that the app cannot write
+
+The same deadlock occurs when `NSDocument` duplicates a document on the main thread.
+
+### Steps to reproduce
+
+1. Build and run the app from Xcode.
+2. Make a text file that the app cannot write to:
+
+   ```sh
+   mkdir -p ~/Documents/DeadlockTest
+   printf 'Hello.\n' > ~/Documents/DeadlockTest/ReadOnly.exampletext
+   chmod a-w ~/Documents/DeadlockTest/ReadOnly.exampletext
+   ```
+
+3. In the app, open `ReadOnly.exampletext`.
+4. Type text. `NSDocument` shows the alert "You don't own the file … You can duplicate it".
+5. Click **Duplicate**.
+
+### Expected result
+
+The app makes an untitled copy of the document with the typed text.
+
+### Actual result
+
+The app stops. The main thread waits for ever.
+
+### Cause
+
+1. The Duplicate button calls `-[NSDocument duplicateAndReturnError:]`.
+2. `duplicateAndReturnError:` writes the document synchronously on the main thread: `writeSafelyToURL:ofType:forSaveOperation:error:`.
+3. SwiftUI's `URLPlatformDocument.write(to:ofType:for:originalContentsURL:)` waits on a semaphore on the main thread for `snapshot(contentType:)`, which is `@MainActor`. It never runs.
+
+> Note: This was seen in another app that uses the SwiftUI `Document` protocol, when it opened a file in another app's sandbox container. The `chmod a-w` steps above are a simpler way to make a file that the app cannot write to.
+
+<details>
+<summary>Main thread stack sample (from the alert button)</summary>
+
+```
+872 -[NSAlert(NSAlertDeprecated) didEndAlert:returnCode:contextInfo:]  (in AppKit) + 124
+872 -[NSApplication(NSErrorPresentation) _something:wasPresentedWithResult:soContinue:]  (in AppKit) + 40
+872 -[NSDocumentErrorRecoveryAttempter attemptRecoveryFromError:optionIndex:delegate:didRecoverSelector:contextInfo:]  (in AppKit) + 260
+872 -[NSDocumentErrorRecoveryAttempter attemptRecoveryFromError:optionIndex:delegate:didRecoverSelector:contextInfo:]  (in AppKit) + 444
+872 __74-[NSDocument _errorForAutosavingSafetyConcern:allowingDuplicate:userInfo:]_block_invoke  (in AppKit) + 176
+872 -[NSDocument duplicateAndReturnError:]  (in AppKit) + 220
+872 -[NSDocument performSynchronousFileAccessUsingBlock:]  (in AppKit) + 132
+872 -[NSDocument(NSDocumentSerializationAPIs) _performFileAccessSynchronously:accessingFileURLOnly:usingBlock:]  (in AppKit) + 516
+872 -[NSDocument(NSDocumentSerializationAPIs) _performFileAccess:]  (in AppKit) + 628
+872 -[NSDocument(NSDocumentSerializationAPIs) continueFileAccessUsingBlock:]  (in AppKit) + 204
+872 __62-[NSDocument(NSDocumentSerializationAPIs) _performFileAccess:]_block_invoke.93  (in AppKit) + 76
+872 __107-[NSDocument(NSDocumentSerializationAPIs) _performFileAccessSynchronously:accessingFileURLOnly:usingBlock:]_block_invoke  (in AppKit) + 276
+872 __53-[NSDocument performSynchronousFileAccessUsingBlock:]_block_invoke  (in AppKit) + 48
+872 __38-[NSDocument duplicateAndReturnError:]_block_invoke  (in AppKit) + 128
+872 -[NSDocument _coordinateReadingContentsAndReturnError:byAccessor:]  (in AppKit) + 244
+872 -[NSFileCoordinator coordinateReadingItemAtURL:options:error:byAccessor:]  (in Foundation) + 112
+872 -[NSFileCoordinator(NSPrivate) _coordinateReadingItemAtURL:options:error:byAccessor:]  (in Foundation) + 868
+872 -[NSFileCoordinator(NSPrivate) _withAccessArbiter:invokeAccessor:orDont:andRelinquishAccessClaim:]  (in Foundation) + 540
+872 __85-[NSFileCoordinator(NSPrivate) _coordinateReadingItemAtURL:options:error:byAccessor:]_block_invoke.216  (in Foundation) + 160
+872 __73-[NSFileCoordinator coordinateReadingItemAtURL:options:error:byAccessor:]_block_invoke  (in Foundation) + 124
+872 -[NSFileCoordinator _invokeAccessor:thenCompletionHandler:]  (in Foundation) + 96
+872 __66-[NSDocument _coordinateReadingContentsAndReturnError:byAccessor:]_block_invoke  (in AppKit) + 36
+872 __38-[NSDocument duplicateAndReturnError:]_block_invoke_2  (in AppKit) + 152
+872 -[NSDocument writeSafelyToURL:ofType:forSaveOperation:error:]  (in AppKit) + 312
+872 -[NSDocument(NSDocumentSaving) _writeSafelyToURL:ofType:forSaveOperation:forceTemporaryDirectory:error:]  (in AppKit) + 856
+872 @objc URLPlatformDocument.write(to:ofType:for:originalContentsURL:)  (in SwiftUI) + 392
+872 specialized URLPlatformDocument.write(to:ofType:for:originalContentsURL:)  (in SwiftUI) + 1824
+872 interposed_dispatch_semaphore_wait  (in libRPAC.dylib) + 128
+872 _dispatch_semaphore_wait_slow  (in libdispatch.dylib) + 132
+872 _dispatch_sema4_wait  (in libdispatch.dylib) + 28
+872 semaphore_wait_trap  (in libsystem_kernel.dylib) + 8
+```
+
+</details>
+
 <details>
 <summary>Main thread stack sample</summary>
 
